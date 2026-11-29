@@ -54,10 +54,23 @@ pub fn is_real_dir(path: &Path) -> bool {
 
 /// Default location of the desktop app's session store for this platform.
 pub fn default_root() -> Option<PathBuf> {
-    // Store (MSIX) installs on Windows see a redirected %APPDATA%.
     #[cfg(windows)]
-    if let Some(packages) = dirs::data_local_dir().map(|d| d.join("Packages")) {
-        for package in fs::read_dir(packages).into_iter().flatten().filter_map(Result::ok) {
+    if let Some(local) = dirs::data_local_dir() {
+        // Recent versions keep their data in %LOCALAPPDATA%\Claude-Data\<install id>\
+        // (e.g. `claude_<publisher hash>`) and leave only marker files in %APPDATA%\Claude.
+        // If several installs left a store behind, take the most recently used one.
+        let newest = fs::read_dir(local.join("Claude-Data"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|install| install.path().join("claude-code-sessions"))
+            .filter(|candidate| candidate.is_dir())
+            .max_by_key(|candidate| fs::metadata(candidate).and_then(|m| m.modified()).ok());
+        if newest.is_some() {
+            return newest;
+        }
+        // Older Store (MSIX) installs see a redirected %APPDATA%.
+        for package in fs::read_dir(local.join("Packages")).into_iter().flatten().filter_map(Result::ok) {
             let candidate = package
                 .path()
                 .join("LocalCache")
